@@ -6,6 +6,7 @@ const constants = require('./constants');
 const kusto = require('./kusto');
 const util = require('util');
 const GetArtifactItems = require('./artifact-items');
+const createError = require('http-errors');
 
 const navigator_pipelines = [{name:'Pipelines', href:'/ui/sonic/Pipelines'}];
 
@@ -18,6 +19,18 @@ const query_sonicbuilds = 'GetSonicBuilds() | project Sequence=row_number(), Def
 
 function GetArtifacts(artifacts){
     for(var item in artifacts.item);
+}
+
+function parseArtifactResponse(response) {
+    try {
+        return JSON.parse(response);
+    } catch (error) {
+        if (!(error instanceof SyntaxError)) {
+            throw error;
+        }
+        console.error('The upstream artifact service returned invalid JSON.');
+        throw createError(502, 'The upstream artifact service returned invalid JSON.');
+    }
 }
 
 /* Get SONiC pipelines */
@@ -97,8 +110,23 @@ router.get('/sonic/pipelines/:definitionId/builds/:buildId/artifacts/:artifactId
       body: JSON.stringify(body),
     };
     var artifactsRes = await request('POST', url,  options);
-    var artifacts = JSON.parse(artifactsRes);
-    var dataProvider = artifacts['dataProviders']['ms.vss-build-web.run-artifacts-data-provider'];
+    var artifacts = parseArtifactResponse(artifactsRes);
+    var dataProvider = artifacts && artifacts.dataProviders
+        && artifacts.dataProviders['ms.vss-build-web.run-artifacts-data-provider'];
+    if (!dataProvider || !Array.isArray(dataProvider.items)) {
+        var artifactListRes = await request('GET', util.format(artifactUrlFormat, params.buildId));
+        var artifactList = parseArtifactResponse(artifactListRes);
+        if (!artifactList || !Array.isArray(artifactList.value)
+            || artifactList.value.some(artifact => artifact == null || artifact.id == null)) {
+            console.error('The upstream artifact list is invalid.');
+            throw createError(502, 'The upstream artifact list is invalid.');
+        }
+        if (!artifactList.value.some(artifact => String(artifact.id) === params.artifactId)) {
+            throw createError(404, 'The requested artifact was not found.');
+        }
+        console.error('The upstream artifact file listing is unavailable.');
+        throw createError(502, 'The upstream artifact file listing is unavailable.');
+    }
     var items = GetArtifactItems(dataProvider.items);
     for (var i=0; i<items.length; i++){
         items[i]['seq'] = i + 1;
