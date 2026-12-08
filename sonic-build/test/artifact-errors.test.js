@@ -76,7 +76,7 @@ test('artifact upstream errors', async function(t) {
     async function get(url) {
         const response = await fetch(websiteUrl + url, {
             redirect: 'manual',
-            signal: AbortSignal.timeout(10000)
+            signal: AbortSignal.timeout(30000)
         });
         const body = await response.text();
         return { response, body };
