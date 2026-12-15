@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+venv/
+.venv/
+antenv/
+dist/
+build/
+*.zip
+*.sha256
+.vscode/*

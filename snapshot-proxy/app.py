@@ -1,7 +1,50 @@
-from flask import Flask, redirect, request
+from flask import Flask, jsonify, redirect, request
+import json
+from pathlib import Path
 import re
 
 app = Flask(__name__)
+
+_METADATA_PATH = Path(__file__).resolve().with_name("release-metadata.json")
+
+
+def _load_release_metadata() -> dict[str, str]:
+    try:
+        data = json.loads(_METADATA_PATH.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get("version"):
+            return {
+                "application": str(data.get("application", "snapshotproxy")),
+                "version": str(data["version"]),
+                "buildId": str(data.get("buildId", "")),
+                "commitSha": str(data.get("commitSha", "")),
+            }
+    except OSError:
+        pass
+    except ValueError:
+        pass
+    return {
+        "application": "snapshotproxy",
+        "version": "dev",
+        "buildId": "",
+        "commitSha": "",
+    }
+
+
+_RELEASE_METADATA = _load_release_metadata()
+
+
+@app.after_request
+def attach_release_version_header(response):
+    response.headers["X-Release-Version"] = _RELEASE_METADATA["version"]
+    return response
+
+
+@app.route('/__version')
+def get_release_version():
+    response = jsonify(_RELEASE_METADATA)
+    response.headers["Cache-Control"] = "no-store, max-age=0"
+    return response
+
 
 # Define a simple redirect rule
 @app.route('/debian-snapshot/<path:target>')

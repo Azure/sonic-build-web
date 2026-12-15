@@ -1,0 +1,52 @@
+# Azure DevOps CI entry pipeline for snapshot-proxy.
+#
+# - PRs and automatic main builds run only `Build` (unit tests + deterministic ZIP packaging
+#   on a Microsoft-hosted Ubuntu agent) because `enableCloudDeploy` defaults to `false`.
+# - Private Staging `.scm` deployment is invoked through an internal release template that
+#   includes `.azure-pipelines/templates/snapshotproxy-stages.yml` and binds the private
+#   deployment agent pool, Staging Environment, and WIF Service Connection at YAML compile time,
+#   while reading the Staging `.scm` hostname and Private Endpoint IP from internal runtime
+#   variables (no SCM Basic Auth, no public fallback, no production deploy, and no Slot Swap).
+# - Sibling applications continue to share `.azure-pipelines/templates/appservice-private-release.yml`
+#   and `.azure-pipelines/scripts/onedeploy_arm.py`.
+
+name: snapshotproxy_$(Date:yyyyMMdd)$(Rev:.r)
+
+trigger:
+  batch: true
+  branches:
+    include:
+      - main
+  paths:
+    include:
+      - snapshot-proxy/**
+      - .azure-pipelines/snapshotproxy.yml
+      - .azure-pipelines/templates/snapshotproxy-stages.yml
+      - .azure-pipelines/scripts/**
+    exclude:
+      - '**/*.md'
+
+pr:
+  branches:
+    include:
+      - main
+  paths:
+    include:
+      - snapshot-proxy/**
+      - .azure-pipelines/snapshotproxy.yml
+      - .azure-pipelines/templates/snapshotproxy-stages.yml
+      - .azure-pipelines/scripts/**
+    exclude:
+      - '**/*.md'
+
+parameters:
+  - name: enableCloudDeploy
+    displayName: 'Deploy Build artifact to Staging .scm over Private Endpoint (requires internal release template)'
+    type: boolean
+    default: false
+
+stages:
+  - template: templates/snapshotproxy-stages.yml
+    parameters:
+      checkoutRepository: 'self'
+      enableCloudDeploy: ${{ parameters.enableCloudDeploy }}
