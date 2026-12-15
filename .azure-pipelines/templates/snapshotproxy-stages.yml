@@ -98,18 +98,20 @@ stages:
       - stage: DeployStaging
         displayName: 'Deploy ZIP to Staging .scm via Private Endpoint'
         dependsOn: Build
+        lockBehavior: sequential
         ${{ if eq(parameters.checkoutRepository, 'self') }}:
           condition: >-
             and(
               succeeded(),
-              ne(variables['Build.Reason'], 'PullRequest'),
+              eq(variables['Build.Reason'], 'Manual'),
               eq(variables['Build.SourceBranch'], '${{ parameters.allowedSourceBranch }}')
             )
         ${{ else }}:
           condition: >-
             and(
               succeeded(),
-              ne(variables['Build.Reason'], 'PullRequest'),
+              eq(variables['Build.Reason'], 'Manual'),
+              eq(variables['Build.SourceBranch'], 'refs/heads/main'),
               eq(variables['resources.repositories.${{ parameters.checkoutRepository }}.ref'], '${{ parameters.allowedSourceBranch }}')
             )
         jobs:
@@ -118,7 +120,6 @@ stages:
             pool:
               name: ${{ parameters.privateAgentPool }}
             environment: ${{ parameters.stagingEnvironmentName }}
-            lockBehavior: sequential
             strategy:
               runOnce:
                 deploy:

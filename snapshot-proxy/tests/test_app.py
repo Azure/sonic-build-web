@@ -924,6 +924,24 @@ class PipelineCompileTimeBindingTests(unittest.TestCase):
         self.assertGreaterEqual(checked_environments, 1)
         self.assertGreaterEqual(checked_pools, 1)
 
+    def test_staging_release_is_manual_and_lock_is_declared_on_the_stage(self) -> None:
+        import re
+
+        template = SCRIPTS_DIR.parent / "templates" / "snapshotproxy-stages.yml"
+        stage = template.read_text(encoding="utf-8").split("- stage: DeployStaging\n", 2)[1]
+        stage_properties, _, deployment_job = stage.partition("- deployment: DeployStagingScm")
+        self.assertIn("lockBehavior: sequential", stage_properties)
+        self.assertNotIn("lockBehavior:", deployment_job)
+        self.assertRegex(stage_properties, r"(?m)^( +)lockBehavior: sequential\n[^\0]*^\1jobs:")
+
+        conditions = re.findall(r"(?ms)^\s+condition: >-\n(.*?)^\s+\)", stage_properties)
+        self.assertEqual(len(conditions), 2)
+        for condition in conditions:
+            self.assertIn("eq(variables['Build.Reason'], 'Manual')", condition)
+            self.assertIn("eq(variables['Build.SourceBranch'],", condition)
+        self.assertIn("eq(variables['Build.SourceBranch'], 'refs/heads/main')", conditions[1])
+        self.assertIn("variables['resources.repositories.", conditions[1])
+
 
 if __name__ == "__main__":
     unittest.main()
