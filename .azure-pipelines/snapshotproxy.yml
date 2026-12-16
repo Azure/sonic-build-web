@@ -1,15 +1,3 @@
-# Azure DevOps CI entry pipeline for snapshot-proxy.
-#
-# - PRs and automatic main builds run only `Build` (unit tests + deterministic ZIP packaging
-#   on a Microsoft-hosted Ubuntu agent) because `enableCloudDeploy` defaults to `false`.
-# - Private Staging `.scm` deployment is invoked through an internal release template that
-#   includes `.azure-pipelines/templates/snapshotproxy-stages.yml` and binds the private
-#   deployment agent pool, Staging Environment, and WIF Service Connection at YAML compile time,
-#   while reading the Staging `.scm` hostname and Private Endpoint IP from internal runtime
-#   variables (no SCM Basic Auth, no public fallback, no production deploy, and no Slot Swap).
-# - Sibling applications continue to share `.azure-pipelines/templates/appservice-private-release.yml`
-#   and `.azure-pipelines/scripts/onedeploy_arm.py`.
-
 name: snapshotproxy_$(Date:yyyyMMdd)$(Rev:.r)
 
 trigger:
@@ -21,8 +9,7 @@ trigger:
     include:
       - snapshot-proxy/**
       - .azure-pipelines/snapshotproxy.yml
-      - .azure-pipelines/templates/snapshotproxy-stages.yml
-      - .azure-pipelines/scripts/**
+      - .azure-pipelines/scripts/package_app.py
     exclude:
       - '**/*.md'
 
@@ -34,19 +21,53 @@ pr:
     include:
       - snapshot-proxy/**
       - .azure-pipelines/snapshotproxy.yml
-      - .azure-pipelines/templates/snapshotproxy-stages.yml
-      - .azure-pipelines/scripts/**
+      - .azure-pipelines/scripts/package_app.py
     exclude:
       - '**/*.md'
 
-parameters:
-  - name: enableCloudDeploy
-    displayName: 'Deploy Build artifact to Staging .scm over Private Endpoint (requires internal release template)'
-    type: boolean
-    default: false
-
 stages:
-  - template: templates/snapshotproxy-stages.yml
-    parameters:
-      checkoutRepository: 'self'
-      enableCloudDeploy: ${{ parameters.enableCloudDeploy }}
+  - stage: Build
+    displayName: Build and test snapshot-proxy
+    jobs:
+      - job: BuildAndPackage
+        pool:
+          vmImage: ubuntu-24.04
+        steps:
+          - checkout: self
+            clean: true
+            fetchDepth: 1
+            persistCredentials: false
+
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: '3.13'
+
+          - bash: |
+              set -euo pipefail
+              python -m venv "$(Agent.TempDirectory)/snapshotproxy-venv"
+              "$(Agent.TempDirectory)/snapshotproxy-venv/bin/python" -m pip install --upgrade pip
+              "$(Agent.TempDirectory)/snapshotproxy-venv/bin/python" -m pip install --no-deps -r snapshot-proxy/requirements.txt
+              "$(Agent.TempDirectory)/snapshotproxy-venv/bin/python" -m pip check
+              "$(Agent.TempDirectory)/snapshotproxy-venv/bin/python" -B -W error::ResourceWarning -m unittest discover -s snapshot-proxy/tests -p "test_*.py" -v
+            displayName: Install pinned dependencies and run unit tests
+
+          - bash: |
+              set -euo pipefail
+              SOURCE_COMMIT_SHA="$(git rev-parse HEAD)"
+              "$(Agent.TempDirectory)/snapshotproxy-venv/bin/python" .azure-pipelines/scripts/package_app.py \
+                --app-name snapshotproxy \
+                --source-dir snapshot-proxy \
+                --output-dir "$(Build.ArtifactStagingDirectory)" \
+                --include-file app.py \
+                --include-file requirements.txt \
+                --include-file .deployment \
+                --runtime "PYTHON|3.13" \
+                --build-id "$(Build.BuildId)" \
+                --commit-sha "${SOURCE_COMMIT_SHA}"
+            displayName: Package snapshot-proxy runtime ZIP and SHA-256 manifest
+
+          - task: PublishPipelineArtifact@1
+            inputs:
+              targetPath: '$(Build.ArtifactStagingDirectory)'
+              artifact: snapshotproxy-drop
+              publishLocation: pipeline
